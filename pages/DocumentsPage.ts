@@ -37,7 +37,7 @@ export interface DocumentRowData {
 // Filter chip keys map to the app's stable data-testid suffixes, e.g.
 // data-testid="document-filter-tag-dump-file". Only tags/sources that have at
 // least one document are rendered by the app.
-export type TagFilterKey = 'all' | 'damage-photo' | 'dump-file' | 'faulty-part' | 'untagged';
+export type TagFilterKey = 'all' | 'damage-photo' | 'dump-file' | 'faulty-part' | 'installation' | 'untagged';
 export type SourceFilterKey = 'all' | 'asset' | 'ticket';
 
 // The label shown in a row's Source cell for each non-"all" source filter.
@@ -94,8 +94,13 @@ export class DocumentsPage {
     }
 
     async goto() {
+        // Wait for the initial documents load so later searches/filters can't race it.
+        const initialLoad = this.page
+            .waitForResponse((r) => r.url().includes('/api/v1/documents/search'), { timeout: 20_000 })
+            .catch(() => undefined);
         await this.page.goto('/documents', { waitUntil: 'domcontentloaded' });
         await this.table.waitFor({ state: 'visible', timeout: 20_000 });
+        await initialLoad;
     }
 
     async gotoDashboard() {
@@ -180,11 +185,18 @@ export class DocumentsPage {
 
     // Types into the search box and waits for the documents search API response
     // so assertions never race the debounced backend call.
+    // Only the response for *this* term counts: the page's initial unfiltered load
+    // (no "query" key) can still be in flight and must not satisfy the wait.
     private async submitSearch(term: string) {
         const responsePromise = this.page
-            .waitForResponse((r) => r.url().includes('/api/v1/documents/search'), {
-                timeout: 20_000,
-            })
+            .waitForResponse(
+                (r) => {
+                    if (!r.url().includes('/api/v1/documents/search')) return false;
+                    const query = (r.request().postDataJSON() as { query?: string } | null)?.query ?? '';
+                    return query === term;
+                },
+                { timeout: 20_000 }
+            )
             .catch(() => undefined);
         await this.searchInput.fill(term);
         await responsePromise;
@@ -347,16 +359,18 @@ export class DocumentsPage {
     }
 
     // Verifies that the individual tag counts sum to the "All" tag count, and the
-    // individual source counts sum to the "Any Source" count.
+    // individual source counts sum to the "Any Source" count. Tag chips are read
+    // from the page rather than a fixed list: the app only renders tags that have
+    // documents, and new tags (e.g. "Installation") appear as features ship.
     async expectFilterCountsConsistent() {
         await this.waitForFilterCountsLoaded();
         const allTagCount = await this.getTagCount('all');
-        const tagParts = await Promise.all(
-            (['damage-photo', 'dump-file', 'faulty-part', 'untagged'] as TagFilterKey[]).map((k) =>
-                this.getTagCount(k)
-            )
-        );
-        expect(tagParts.reduce((a, b) => a + b, 0)).toBe(allTagCount);
+        const tagChips = this.page.locator('[data-testid^="filter-tag-"]:not([data-testid="filter-tag-all"])');
+        const tagChipCount = await tagChips.count();
+        expect(tagChipCount, 'At least one specific tag chip should be shown').toBeGreaterThan(0);
+        const tagParts: number[] = [];
+        for (let i = 0; i < tagChipCount; i++) tagParts.push(await this.chipCount(tagChips.nth(i)));
+        expect(tagParts.reduce((a, b) => a + b, 0), 'Tag chip counts should sum to "All"').toBe(allTagCount);
 
         const anySourceCount = await this.getSourceCount('all');
         const sourceParts = await Promise.all(

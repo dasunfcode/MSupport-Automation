@@ -1,4 +1,5 @@
 import path from 'path';
+import { readFileSync } from 'fs';
 import { Page, Locator, expect } from '@playwright/test';
 
 const GOTO_TIMEOUT = 60_000;
@@ -47,6 +48,9 @@ export class ServiceCasePage {
     // Submit
     readonly submitButton: Locator;
 
+    /** Files handed to the file input, so the storage route can send their real bytes. */
+    private readonly selectedFiles: string[] = [];
+
     constructor(page: Page) {
         this.page = page;
 
@@ -83,17 +87,27 @@ export class ServiceCasePage {
      * connection leaves the row on "Uploading..." forever. The PUT is
      * therefore sent through Playwright with a per-attempt timeout and retried
      * (the presigned URL stays valid), and the real storage response is handed
-     * back to the page. The file still really lands in storage.
+     * back to the page.
+     *
+     * Chromium does not expose File/Blob request bodies to Playwright
+     * (`postDataBuffer()` is null), and `route.fetch()` would then PUT an
+     * empty body: storage answers 200 and a 0-byte document is filed. So the
+     * body is taken from the file the test selected (matched by the
+     * extension in the presigned object key). If that is ambiguous the request
+     * is passed through untouched; an empty PUT is never sent.
      */
     private async makeStorageUploadsResilient() {
         await this.page.route(
             url => url.searchParams.has('X-Amz-Signature'),
             async route => {
-                if (route.request().method() !== 'PUT') return route.continue();
+                const request = route.request();
+                if (request.method() !== 'PUT') return route.continue();
+                const body = request.postDataBuffer() ?? this.selectedFileBody(request.url());
+                if (!body) return route.continue();
                 let lastError: unknown;
                 for (let attempt = 1; attempt <= STORAGE_UPLOAD_ATTEMPTS; attempt++) {
                     try {
-                        const response = await route.fetch({ timeout: STORAGE_UPLOAD_TIMEOUT });
+                        const response = await route.fetch({ postData: body, timeout: STORAGE_UPLOAD_TIMEOUT });
                         if (response.status() < 500) return route.fulfill({ response });
                         lastError = new Error(`Storage answered ${response.status()}`);
                     } catch (error) {
@@ -104,6 +118,18 @@ export class ServiceCasePage {
                 await route.abort('timedout');
             },
         );
+    }
+
+    /** Bytes of the one selected file whose extension matches the presigned object key, else null. */
+    private selectedFileBody(url: string): Buffer | null {
+        const ext = path.extname(new URL(url).pathname).toLowerCase();
+        const matches = [...new Set(this.selectedFiles)].filter(f => path.extname(f).toLowerCase() === ext);
+        return matches.length === 1 ? readFileSync(matches[0]) : null;
+    }
+
+    private async selectFiles(paths: string | string[]) {
+        this.selectedFiles.push(...[paths].flat().map(p => path.resolve(p)));
+        await this.fileInput.setInputFiles(paths);
     }
 
     async goto() {
@@ -214,7 +240,7 @@ export class ServiceCasePage {
 
     /** Uploads one or more files via the hidden multiple file input. */
     async uploadFiles(paths: string | string[]) {
-        await this.fileInput.setInputFiles(paths);
+        await this.selectFiles(paths);
     }
 
     /**
@@ -232,7 +258,7 @@ export class ServiceCasePage {
         const uploading = this.page.getByText('Uploading...', { exact: true });
         await expect(async () => {
             if ((await tag.count()) === 0 && (await uploading.count()) === 0) {
-                await this.fileInput.setInputFiles(filePath);
+                await this.selectFiles(filePath);
             }
             await expect(tag).toBeVisible({ timeout: 5_000 });
         }).toPass({ timeout: FILE_LISTED_TIMEOUT, intervals: [1_000] });
