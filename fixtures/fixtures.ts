@@ -17,6 +17,7 @@ import { InstallationReportDialog } from '../pages/InstallationReportDialog';
 import { InstallationReportUploadDialog } from '../pages/InstallationReportUploadDialog';
 import { CommissioningChecklistDialog } from '../pages/CommissioningChecklistDialog';
 import { CommissioningChecklistUploadDialog } from '../pages/CommissioningChecklistUploadDialog';
+import { AssetPasswordsTab } from '../pages/AssetPasswordsTab';
 
 type Credentials = { email: string; password: string };
 
@@ -43,6 +44,7 @@ type TestFixtures = {
     installationReportUpload: InstallationReportUploadDialog;
     commissioningChecklist: CommissioningChecklistDialog;
     commissioningChecklistUpload: CommissioningChecklistUploadDialog;
+    assetPasswords: AssetPasswordsTab;
 };
 
 async function loginAs(browser: Browser, email: string, password: string): Promise<Page> {
@@ -138,6 +140,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
     commissioningChecklistUpload: async ({ page }, use) => {
         await use(new CommissioningChecklistUploadDialog(page));
+    },
+
+    assetPasswords: async ({ page }, use) => {
+        await use(new AssetPasswordsTab(page));
     },
 
     assetsLiveData: [

@@ -225,7 +225,10 @@ export class CommissioningChecklistDialog {
             data: { filters: { resourceType: 'assets' }, sortOrder: 'desc', sortBy: 'createdAt', offset: 0, limit: 50 },
         });
         expect(res.ok(), `POST logs/search failed: ${res.status()}`).toBeTruthy();
-        return (await res.json()).data.filter((l: any) => l.targetAssetSerialNumber === serial && l.createdAt >= since);
+        // The endpoint returns a paginated envelope: { data: { total, offset, limit, pages, data: [...] } }.
+        const body = await res.json();
+        const logs: any[] = Array.isArray(body.data) ? body.data : body.data?.data ?? [];
+        return logs.filter((l: any) => l.targetAssetSerialNumber === serial && l.createdAt >= since);
     }
 
     async expectLogged(serial: string, since: string, actionType: string) {
