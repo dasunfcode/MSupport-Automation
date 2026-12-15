@@ -13,6 +13,7 @@ export const MACHINE_OPTIONS = [
     'Heating Module',
     'Lab Module',
     'Extended Module',
+    'ExtendedPro Module',
 ];
 
 export type NewErrorCodeInput = {
